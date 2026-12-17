@@ -1,0 +1,105 @@
+# by yamzz modified - Persistent IP & Data
+on:
+  workflow_dispatch:
+
+jobs:
+  secure-rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Restore Persistent Data & Tailscale State
+        id: cache-rdp
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\ProgramData\Tailscale
+            C:\SavedData
+          key: rdp-persistent-state-v1
+
+      - name: Prepare Persistent Folders
+        run: |
+          if (-not (Test-Path "C:\SavedData")) {
+              New-Item -ItemType Directory -Path "C:\SavedData" -Force
+          }
+
+      - name: Configure Core RDP Settings By Yamzz
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0 -Force
+          netsh advfirewall firewall delete rule name="RDP-Tailscale" 2>$null
+          netsh advfirewall firewall add rule name="RDP-Tailscale" dir=in action=allow protocol=TCP localport=3389
+          Restart-Service -Name TermService -Force
+
+      - name: Create RDP User with Secure Password
+        run: |
+          $username = "DenzzNOV"
+          $password = "DenzzNO@123"
+          
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser -Name $username -Password $securePass -AccountNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member $username
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username
+          
+          # Buat shortcut C:\SavedData di Desktop user agar mudah diakses
+          $WshShell = New-Object -comObject WScript.Shell
+          $Shortcut = $WshShell.CreateShortcut("C:\Users\$username\Desktop\SavedData.lnk")
+          $Shortcut.TargetPath = "C:\SavedData"
+          $Shortcut.Save()
+          
+          echo "RDP_CREDS=User: $username | Password: $password" >> $env:GITHUB_ENV
+
+      - name: Install Tailscale
+        run: |
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          $installerPath = "$env:TEMP\tailscale.msi"
+          
+          Invoke-WebRequest -Uri $tsUrl -OutFile $installerPath
+          Start-Process msiexec.exe -ArgumentList "/i", "`"$installerPath`"", "/quiet", "/norestart" -Wait
+          Remove-Item $installerPath -Force
+
+      - name: Establish Tailscale Connection (Static IP)
+        run: |
+          # Menggunakan hostname statis (gh-rdp-yamzz) dan membaca state lama dari C:\ProgramData\Tailscale
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=gh-rdp-yamzz --reset
+          
+          $tsIP = $null
+          $retries = 0
+          while (-not $tsIP -and $retries -lt 10) {
+              $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+              Start-Sleep -Seconds 5
+              $retries++
+          }
+          
+          if (-not $tsIP) {
+              exit 1
+          }
+          echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
+
+      - name: Verify RDP Accessibility
+        run: |
+          Write-Host "Tailscale IP: $env:TAILSCALE_IP"
+          $testResult = Test-NetConnection -ComputerName $env:TAILSCALE_IP -Port 3389
+          if (-not $testResult.TcpTestSucceeded) {
+              exit 1
+          }
+          Write-Host "TCP connectivity successful!"
+
+      - name: Maintain Connection
+        run: |
+          Write-Host "`n=== RDP ACCESS ==="
+          Write-Host "Address: $env:TAILSCALE_IP"
+          Write-Host "Username: DenzzNOV"
+          Write-Host "Password: DenzzNO@123"
+          Write-Host "Folder Data Permanen: C:\SavedData"
+          Write-Host "==================`n"
+          
+          # Loop berjalan hingga hampir batas 6 jam (345 menit), lalu berhenti otomatis agar cache tersimpan
+          $endTime = (Get-Date).AddMinutes(345)
+          while ((Get-Date) -lt $endTime) {
+              Write-Host "[$(Get-Date)] RDP Active - Simpan file penting di C:\SavedData"
+              Start-Sleep -Seconds 300
+          }
+          Write-Host "Waktu sesi hampir habis. Menutup sesi untuk menyimpan data ke cache..."
+          
