@@ -42,9 +42,9 @@ jobs:
           Add-LocalGroupMember -Group "Administrators" -Member $username
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username
           
-          # Buat shortcut C:\SavedData di Desktop user agar mudah diakses
+          # Simpan shortcut di Public Desktop agar otomatis muncul saat login pertama
           $WshShell = New-Object -comObject WScript.Shell
-          $Shortcut = $WshShell.CreateShortcut("C:\Users\$username\Desktop\SavedData.lnk")
+          $Shortcut = $WshShell.CreateShortcut("C:\Users\Public\Desktop\SavedData.lnk")
           $Shortcut.TargetPath = "C:\SavedData"
           $Shortcut.Save()
           
@@ -61,7 +61,6 @@ jobs:
 
       - name: Establish Tailscale Connection (Static IP)
         run: |
-          # Menggunakan hostname statis (gh-rdp-yamzz) dan membaca state lama dari C:\ProgramData\Tailscale
           & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=gh-rdp-yamzz --reset
           
           $tsIP = $null
@@ -95,7 +94,6 @@ jobs:
           Write-Host "Folder Data Permanen: C:\SavedData"
           Write-Host "==================`n"
           
-          # Loop berjalan hingga hampir batas 6 jam (345 menit), lalu berhenti otomatis agar cache tersimpan
           $endTime = (Get-Date).AddMinutes(345)
           while ((Get-Date) -lt $endTime) {
               Write-Host "[$(Get-Date)] RDP Active - Simpan file penting di C:\SavedData"
